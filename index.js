@@ -827,7 +827,7 @@ async function processIncomingMessage({ from, msgId, text: rawText, type, mediaI
                     "¡Perfecto! Has seleccionado *Sede Ebejico*.\n\n" +
                     "¿Qué tipo de cita deseas agendar?\n\n" +
                     "1️⃣ *Medicina General*\n" +
-                    "2️⃣ *Odontología*"
+                    "2️⃣ *Consulta Odontológica de Primera Vez*"
                 );
             } else if (txt.includes('sevilla') || txt === '2' || txt === 'dos') {
                 session.sede = 'Sevilla';
@@ -836,7 +836,7 @@ async function processIncomingMessage({ from, msgId, text: rawText, type, mediaI
                     "¡Perfecto! Has seleccionado *Sede Sevilla*. 🏥\n\n" +
                     "¿Qué tipo de cita deseas agendar?\n\n" +
                     "1️⃣ *Medicina General*\n" +
-                    "2️⃣ *Odontología* _(próximamente disponible)_"
+                    "2️⃣ *Consulta Odontológica de Primera Vez* _(próximamente disponible)_"
                 );
             } else {
                 await reply("⚠️ Por favor selecciona una opción válida:\n\n1️⃣ Sede Ebejico\n2️⃣ Sede Sevilla");
@@ -866,21 +866,21 @@ async function processIncomingMessage({ from, msgId, text: rawText, type, mediaI
                 session.tipoCita = 'odontologia';
                 session.step = 'WELCOME';
                 await reply(
-                    "¡Perfecto! Has seleccionado *Odontología* en Sede Ebejico. 🦷\n\n" +
-                    "¿Deseas agendar, cancelar o consultar una cita de odontología?"
+                    "¡Perfecto! Has seleccionado *Consulta Odontológica de Primera Vez* en Sede Ebejico. 🦷\n\n" +
+                    "¿Deseas agendar, cancelar o consultar tu *Consulta Odontológica de Primera Vez*?"
                 );
             } else {
                 if (session.sede === 'Sevilla') {
                     await reply(
                         "⚠️ Por favor selecciona una opción válida:\n\n" +
                         "1️⃣ *Medicina General*\n" +
-                        "2️⃣ *Odontología* _(miércoles y sábados, 7 AM – 1 PM)_"
+                        "2️⃣ *Consulta Odontológica de Primera Vez* _(miércoles y sábados, 7 AM – 1 PM)_"
                     );
                 } else {
                     await reply(
                         "⚠️ Por favor selecciona una opción válida:\n\n" +
                         "1️⃣ *Medicina General*\n" +
-                        "2️⃣ *Odontología*"
+                        "2️⃣ *Consulta Odontológica de Primera Vez*"
                     );
                 }
             }
@@ -981,7 +981,7 @@ async function processIncomingMessage({ from, msgId, text: rawText, type, mediaI
                 } catch (e) {
                     console.error('[FAST-PATH] ❌ Error inesperado en processWithAI:', e.message);
                     session.step = 'AI_ASKING_DATE';
-                    const tipoCitaLabel = session.tipoCita === 'odontologia' ? 'Odontología' : 'Medicina General';
+                    const tipoCitaLabel = session.tipoCita === 'odontologia' ? 'Consulta Odontológica de Primera Vez' : 'Medicina General';
                     await reply(`Claro que sí 😊 ¿Para qué fecha te gustaría buscar la cita de ${tipoCitaLabel}?`);
                 }
                 return;

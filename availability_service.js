@@ -1370,9 +1370,12 @@ function normalizeTipoCita(tipo) {
 // Inverso de normalizeTipoCita: convierte código ESP_COD al nombre legible para mostrar al paciente
 function codigoToNombreServicio(cod) {
     if (!cod) return 'Consulta Médica';
+    // Aceptar también nombres ('odontologia', 'medicina general') y variantes como '461|SEVILLA'
+    const raw = String(cod).trim();
+    const code = /^\d+/.test(raw) ? raw.match(/^\d+/)[0] : (normalizeTipoCita(raw) || raw);
     const mapa = {
         '999': 'Medicina General',
-        '461': 'Odontología',
+        '461': 'Consulta Odontológica de Primera Vez',
         '510': 'Pediatría',
         '280': 'Ginecología',
         '382': 'Medicina de Urgencias',
@@ -1380,7 +1383,7 @@ function codigoToNombreServicio(cod) {
         '387': 'Medicina Interna',
         '120': 'Cardiología',
     };
-    return mapa[String(cod).trim()] || `Especialidad ${cod}`;
+    return mapa[code] || `Especialidad ${cod}`;
 }
 
 function isRangeDate(dateText) {
