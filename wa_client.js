@@ -15,6 +15,7 @@ const {
     useMultiFileAuthState,
     DisconnectReason,
     fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     downloadMediaMessage,
     isJidGroup,
 } = require('@whiskeysockets/baileys');
@@ -51,6 +52,39 @@ const baileysLogger = {
     child : () => baileysLogger,
 };
 
+// ─── Resolucion de version de WhatsApp Web ─────────────────────────────────────
+// El error 405 (Connection Failure) ocurre cuando WhatsApp rechaza la version enviada.
+// Orden: 1) WA_VERSION en .env  2) version viva de web.whatsapp.com  3) repo Baileys  4) default de la libreria
+let consecutive405 = 0;
+
+async function resolveWaVersion() {
+    const envVersion = (process.env.WA_VERSION || '').trim();
+    if (/^\d+\.\d+\.\d+$/.test(envVersion)) {
+        const v = envVersion.split('.').map(Number);
+        logger.info(`[WA] Version WhatsApp Web (WA_VERSION .env): ${v.join('.')}`);
+        return v;
+    }
+    try {
+        const web = await fetchLatestWaWebVersion();
+        if (web?.isLatest && web.version) {
+            logger.info(`[WA] Version WhatsApp Web (en vivo): ${web.version.join('.')}`);
+            return web.version;
+        }
+        logger.warn(`[WA] No se pudo obtener version en vivo de web.whatsapp.com${web?.error ? ` (${web.error.message || web.error})` : ''}.`);
+    } catch (e) {
+        logger.warn(`[WA] Error obteniendo version en vivo: ${e.message}`);
+    }
+    try {
+        const repo = await fetchLatestBaileysVersion();
+        if (repo?.isLatest && repo.version) {
+            logger.info(`[WA] Version WhatsApp Web (repo Baileys): ${repo.version.join('.')}`);
+            return repo.version;
+        }
+    } catch (_) {}
+    logger.warn('[WA] Usando version por defecto de la libreria Baileys.');
+    return undefined; // makeWASocket usa su version interna
+}
+
 // ─── Conexion ──────────────────────────────────────────────────────────────────
 async function connect() {
     // Evitar multiples conexiones simultaneas
@@ -63,16 +97,7 @@ async function connect() {
     try {
         const { state, saveCreds } = await useMultiFileAuthState('.baileys_auth');
 
-        // Intentar obtener la ultima version; si falla, usar version estable conocida
-        let version;
-        try {
-            const result = await fetchLatestBaileysVersion();
-            version = result.version;
-            logger.info(`[WA] Version Baileys: ${version.join('.')}`);
-        } catch (vErr) {
-            version = [2, 3000, 1015901307];  // version estable de fallback
-            logger.warn(`[WA] No se pudo obtener version de Baileys (${vErr.message}). Usando fallback: ${version.join('.')}`);
-        }
+        const version = await resolveWaVersion();
 
         // Cerrar socket anterior si existe (evita listeners duplicados)
         if (sock) {
@@ -81,7 +106,7 @@ async function connect() {
         }
 
         sock = makeWASocket({
-            version,
+            ...(version ? { version } : {}),
             auth              : state,
             logger            : baileysLogger,
             printQRInTerminal : false,   // manejamos el QR manualmente
@@ -112,6 +137,7 @@ async function connect() {
                 isConnected = true;
                 isReconnecting = false;
                 qrCount = 0;  // resetear contador al conectar exitosamente
+                consecutive405 = 0;
                 if (readyResolve) { readyResolve(); readyResolve = null; }
             }
 
@@ -122,9 +148,25 @@ async function connect() {
                     ? lastDisconnect.error.output?.statusCode
                     : null;
                 const shouldReconnect = code !== DisconnectReason.loggedOut;
-                logger.warn(`[WA] Conexion cerrada (codigo ${code}). Reconectar: ${shouldReconnect}`);
+                const errMsg = lastDisconnect?.error?.message || '';
+                logger.warn(`[WA] Conexion cerrada (codigo ${code}${errMsg ? ` - ${errMsg}` : ''}). Reconectar: ${shouldReconnect}`);
                 if (shouldReconnect) {
-                    const delay = qrCount > 0 ? 5000 : 3000; // mas espera si estaba en flujo QR
+                    let delay = qrCount > 0 ? 5000 : 3000; // mas espera si estaba en flujo QR
+                    if (code === 405) {
+                        consecutive405++;
+                        // Backoff progresivo: 5s, 10s, 20s... hasta 2 min
+                        delay = Math.min(5000 * 2 ** (consecutive405 - 1), 120000);
+                        if (consecutive405 === 5 || consecutive405 % 20 === 0) {
+                            logger.error(
+                                `[WA] ❌ ${consecutive405} rechazos 405 seguidos. WhatsApp rechaza la version o la sesion.\n` +
+                                '       1) Actualiza Baileys: npm i @whiskeysockets/baileys@latest\n' +
+                                '       2) O fija WA_VERSION=2.3000.XXXXXXXXXX en .env\n' +
+                                '       3) Si persiste: pm2 stop aurora-bot, borra .baileys_auth/ y vuelve a escanear el QR (pm2 logs aurora-bot)'
+                            );
+                        }
+                    } else {
+                        consecutive405 = 0;
+                    }
                     setTimeout(connect, delay);
                 } else {
                     logger.error('[WA] Sesion cerrada (logged out). Elimina .baileys_auth/ y reinicia.');
