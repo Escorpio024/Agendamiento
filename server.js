@@ -151,10 +151,25 @@ app.post('/webhook', express.json(), async (req, res) => {
 
                 // ── Mensajes entrantes ──────────────────────────────────────────
                 for (const msg of (value.messages || [])) {
-                    const from      = msg.from;          // ej: '573054321098'
+                    const contact = (value.contacts || []).find(c =>
+                        (msg.from && c.wa_id === msg.from) ||
+                        (msg.from_user_id && c.user_id === msg.from_user_id) ||
+                        (msg.user_id && c.user_id === msg.user_id)
+                    ) || value.contacts?.[0];
+
+                    // Meta Cloud API v25.0: si el usuario oculta su número (username/privacidad),
+                    // msg.from viene omitido y Meta envía el BSUID en from_user_id / contacts[].user_id
+                    const from = [msg.from, contact?.wa_id, msg.from_user_id, msg.user_id, contact?.user_id]
+                        .find(v => typeof v === 'string' && v.trim())?.trim() || null;
+
                     const msgId     = msg.id;
                     const timestamp = new Date(Number(msg.timestamp) * 1000);
                     const msgType   = msg.type;          // text, audio, image, document, etc.
+
+                    if (!from) {
+                        logger.warn(`[META WEBHOOK] ⚠️ Mensaje ${msgId || '(sin id)'} ignorado: remitente no identificable (keys=${Object.keys(msg || {}).join(',')})`);
+                        continue;
+                    }
 
                     let text    = '';
                     let mediaId = null;
@@ -175,8 +190,8 @@ app.post('/webhook', express.json(), async (req, res) => {
                         text = `[ubicación: ${msg.location?.latitude},${msg.location?.longitude}]`;
                     }
 
-                    // Obtener nombre del perfil si viene
-                    const profileName = value.contacts?.[0]?.profile?.name || from;
+                    // Obtener nombre del perfil (o username si oculta teléfono)
+                    const profileName = contact?.profile?.name || contact?.profile?.username || from;
 
                     logger.info(`[META WEBHOOK] 📨 Mensaje de ${from} (${msgType}): "${text.substring(0, 80)}"`);
 

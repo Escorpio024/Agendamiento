@@ -8,6 +8,7 @@ class ChatService {
      * @param {string} name - Contact name
      */
     async getOrCreateConversation(phone, name) {
+        if (!phone || typeof phone !== 'string' || !phone.trim()) return null;
         try {
             let conversation = await botPrisma.conversation.findUnique({
                 where: { id: phone }
@@ -41,6 +42,7 @@ class ChatService {
      * Save a message to the local database (SQLite)
      */
     async saveMessage(phone, messageData) {
+        if (!phone || typeof phone !== 'string' || !phone.trim()) return;
         try {
             const conversation = await this.getOrCreateConversation(phone, messageData.senderName);
 
@@ -118,6 +120,7 @@ class ChatService {
     }
 
     async isHumanMode(phone) {
+        if (!phone || typeof phone !== 'string' || !phone.trim()) return false;
         try {
             const conversation = await botPrisma.conversation.findUnique({
                 where: { id: phone }
@@ -172,6 +175,7 @@ class ChatService {
                     conv.messages = conv.messages.map(m => ({ ...m, timestamp: normalize(m.timestamp) }));
                 }
 
+                if (/^[A-Za-z]{2}\.[A-Za-z0-9._-]+$/.test(conv.id)) continue;
                 const phoneClean = conv.id.replace(/@(c\.us|lid|s\.whatsapp\.net)/gi, '').replace(/\D/g, '');
                 const phone10 = phoneClean.slice(-10);
                 const phone7  = phoneClean.slice(-7);

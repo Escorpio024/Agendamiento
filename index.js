@@ -45,8 +45,11 @@ function formatDateNatural(dateStr) {
 
 function cleanPhone(phone) {
     if (!phone) return 'No registrado';
+    const raw = String(phone).trim().replace(/@(c\.us|lid|s\.whatsapp\.net)/gi, '');
+    // Si es un BSUID de Meta (ej: CO.1349...), no extraer sus dígitos como si fueran un teléfono
+    if (/^[A-Za-z]{2}\.[A-Za-z0-9._-]+$/.test(raw)) return 'No registrado';
     // Limpiar JID de WhatsApp
-    let cleaned = phone.replace(/@(c\.us|lid|s\.whatsapp\.net)/gi, '').replace(/\D/g, '');
+    let cleaned = raw.replace(/\D/g, '');
 
     // Si el número es muy largo (ej. 15 dígitos de un LID) o tiene un formato no telefónico, 
     // lo marcamos como no registrado para que la IA no le dé información errónea al paciente.
@@ -165,7 +168,11 @@ async function withSenderLock(sender, fn) {
 // Esta función es llamada por el webhook de Meta (server.js) cuando llega un mensaje.
 async function processIncomingMessage({ from, msgId, text: rawText, type, mediaId, timestamp, profileName }) {
     try {
-        const sender = from; // ej: '573054321098'
+        if (!from || typeof from !== 'string' || !from.trim()) {
+            console.warn('[INBOX] ⚠️ Mensaje ignorado: remitente (from) vacío o inválido.');
+            return;
+        }
+        const sender = from.trim(); // ej: '573054321098' o BSUID 'CO.1349...'
         const textBody = rawText ? rawText.trim() : '';
         console.log(`\n======================================================`);
         console.log(`[INBOX LOG MAESTRO] Entrante de ${sender}: "${textBody}"`);

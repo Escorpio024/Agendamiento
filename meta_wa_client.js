@@ -62,13 +62,24 @@ function apiRequest(path, method = 'GET', body = null) {
     });
 }
 
-// ─── NORMALIZAR NÚMERO ────────────────────────────────────────────────────────
+// ─── NORMALIZAR NÚMERO / BSUID (Meta Cloud API v25.0) ────────────────────────
+/**
+ * Detecta si un identificador corresponde a un Business-Scoped User ID (BSUID) de Meta
+ * (formato: <ISO-2-letras>.<alfanumérico>, ej: CO.13491208655302741918).
+ */
+function isBsuid(value) {
+    if (!value || typeof value !== 'string') return false;
+    const cleaned = value.trim().replace(/@(c\.us|lid|s\.whatsapp\.net)$/i, '');
+    return /^[A-Za-z]{2}\.[A-Za-z0-9._-]+$/.test(cleaned);
+}
+
 /**
  * Convierte cualquier formato de número/JID al formato que espera Meta API:
  * solo dígitos con código de país (ej: 573054321098)
  */
 function normalizePhone(phone) {
     if (!phone) return null;
+    if (isBsuid(String(phone))) return null;
 
     // Eliminar sufijos de WhatsApp: @c.us, @lid, @s.whatsapp.net
     let digits = String(phone).replace(/@[^@]+$/, '').replace(/\D/g, '');
@@ -89,18 +100,34 @@ function normalizePhone(phone) {
     return digits;
 }
 
+/**
+ * Resuelve el destinatario para Meta Cloud API v25.0:
+ *  - Si es BSUID → { type: 'bsuid', id: 'CO.1349...' } (se envía en campo `recipient`)
+ *  - Si es teléfono → { type: 'phone', id: '573...' }  (se envía en campo `to`)
+ */
+function resolveRecipient(to) {
+    if (!to) return null;
+    const cleaned = String(to).trim().replace(/@(c\.us|lid|s\.whatsapp\.net)$/i, '');
+    if (!cleaned) return null;
+    if (isBsuid(cleaned)) {
+        return { type: 'bsuid', id: cleaned };
+    }
+    const phone = normalizePhone(to);
+    return phone ? { type: 'phone', id: phone } : null;
+}
+
 // ─── ENVIAR MENSAJE DE TEXTO ─────────────────────────────────────────────────
 /**
  * Envía un mensaje de texto libre.
  * Solo funciona dentro de la ventana de 24 horas después de que el usuario escribió.
- * @param {string} to   - Número destino (cualquier formato: 573XXX, @c.us, @lid, etc.)
- * @param {string} text - Texto a enviar
- * @returns {Promise<boolean>}
+ * @param {string} to   - Número destino o BSUID (573XXX, @c.us, CO.1349..., etc.)
+ * @param {string} content - Texto a enviar u objeto { text }
+ * @returns {Promise<object|boolean>}
  */
 async function sendMessage(to, content, _opts = {}) {
-    const phone = normalizePhone(to);
-    if (!phone) {
-        logger.warn(`[META WA] Número inválido para sendMessage: ${to}`);
+    const dest = resolveRecipient(to);
+    if (!dest) {
+        logger.warn(`[META WA] Número o BSUID inválido para sendMessage: ${to}`);
         return false;
     }
 
@@ -109,9 +136,13 @@ async function sendMessage(to, content, _opts = {}) {
         ? content
         : (content?.text || content?.caption || '');
     if (!text) {
-        logger.warn(`[META WA] sendMessage ignorado: contenido sin texto para ${phone}`);
+        logger.warn(`[META WA] sendMessage ignorado: contenido sin texto para ${dest.id}`);
         return false;
     }
+
+    const recipientField = dest.type === 'bsuid'
+        ? { recipient: dest.id }
+        : { to: dest.id };
 
     try {
         const result = await apiRequest(
@@ -120,7 +151,7 @@ async function sendMessage(to, content, _opts = {}) {
             {
                 messaging_product: 'whatsapp',
                 recipient_type:    'individual',
-                to:                phone,
+                ...recipientField,
                 type:              'text',
                 text: {
                     preview_url: false,
@@ -131,10 +162,10 @@ async function sendMessage(to, content, _opts = {}) {
 
         if (result.status === 200) {
             const waMsgId = result.body?.messages?.[0]?.id || `meta_${Date.now()}`;
-            logger.info(`[META WA] ✅ Enviado a ${phone} (${waMsgId}): "${text.substring(0, 60)}${text.length > 60 ? '...' : ''}"`);
+            logger.info(`[META WA] ✅ Enviado a ${dest.id} (${waMsgId}): "${text.substring(0, 60)}${text.length > 60 ? '...' : ''}"`);
             return { key: { id: waMsgId }, raw: result.body };
         } else {
-            logger.warn(`[META WA] ❌ Error ${result.status} enviando a ${phone}: ${JSON.stringify(result.body)}`);
+            logger.warn(`[META WA] ❌ Error ${result.status} enviando a ${dest.id}: ${JSON.stringify(result.body)}`);
             return false;
         }
     } catch (e) {
@@ -148,16 +179,16 @@ async function sendMessage(to, content, _opts = {}) {
  * Envía un mensaje de plantilla aprobada por Meta.
  * Obligatorio para mensajes proactivos (recordatorios, campañas) fuera de la ventana 24h.
  *
- * @param {string}   to           - Número destino
+ * @param {string}   to           - Número destino o BSUID
  * @param {string}   templateName - Nombre exacto de la plantilla en Meta Business Manager
  * @param {string[]} params       - Variables de la plantilla en orden ({{1}}, {{2}}, ...)
  * @param {string}   langCode     - Código de idioma (default: 'es_CO')
  * @returns {Promise<boolean>}
  */
 async function sendTemplate(to, templateName, params = [], langCode = 'es_CO') {
-    const phone = normalizePhone(to);
-    if (!phone) {
-        logger.warn(`[META WA] Número inválido para sendTemplate: ${to}`);
+    const dest = resolveRecipient(to);
+    if (!dest) {
+        logger.warn(`[META WA] Número o BSUID inválido para sendTemplate: ${to}`);
         return false;
     }
 
@@ -166,13 +197,17 @@ async function sendTemplate(to, templateName, params = [], langCode = 'es_CO') {
         parameters: params.map(p => ({ type: 'text', text: String(p) }))
     }] : [];
 
+    const recipientField = dest.type === 'bsuid'
+        ? { recipient: dest.id }
+        : { to: dest.id };
+
     try {
         const result = await apiRequest(
             `${API_BASE_PATH}/${PHONE_NUMBER_ID}/messages`,
             'POST',
             {
                 messaging_product: 'whatsapp',
-                to:                phone,
+                ...recipientField,
                 type:              'template',
                 template: {
                     name:       templateName,
@@ -183,10 +218,10 @@ async function sendTemplate(to, templateName, params = [], langCode = 'es_CO') {
         );
 
         if (result.status === 200) {
-            logger.info(`[META WA] ✅ Template '${templateName}' enviado a ${phone}`);
+            logger.info(`[META WA] ✅ Template '${templateName}' enviado a ${dest.id}`);
             return true;
         } else {
-            logger.warn(`[META WA] ❌ Error ${result.status} enviando template '${templateName}' a ${phone}: ${JSON.stringify(result.body)}`);
+            logger.warn(`[META WA] ❌ Error ${result.status} enviando template '${templateName}' a ${dest.id}: ${JSON.stringify(result.body)}`);
             return false;
         }
     } catch (e) {
@@ -262,12 +297,12 @@ function isReady() {
 }
 
 async function isRegisteredUser(phoneOrJid) {
-    return Boolean(normalizePhone(phoneOrJid));
+    return Boolean(resolveRecipient(phoneOrJid));
 }
 
 async function getNumberId(phoneOrJid) {
-    const clean = normalizePhone(phoneOrJid);
-    return clean ? { _serialized: clean } : null;
+    const dest = resolveRecipient(phoneOrJid);
+    return dest ? { _serialized: dest.id } : null;
 }
 
 function cacheRawMessage() {}
@@ -280,6 +315,8 @@ module.exports = {
     markAsRead,
     downloadMedia,
     normalizePhone,
+    isBsuid,
+    resolveRecipient,
     getState,
     isReady,
     isRegisteredUser,
