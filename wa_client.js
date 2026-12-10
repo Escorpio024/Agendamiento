@@ -18,6 +18,7 @@ const {
     fetchLatestWaWebVersion,
     downloadMediaMessage,
     isJidGroup,
+    Browsers,
 } = require('@whiskeysockets/baileys');
 const { Boom }   = require('@hapi/boom');
 const qrcode     = require('qrcode-terminal');
@@ -29,6 +30,18 @@ const startupTimestamp = Math.floor(Date.now() / 1000);
 
 // Cache de mensajes raw para descarga de media
 const rawMessageCache = new Map();
+
+// Cache de verificacion de numeros onWhatsApp (evita consultas repetitivas que disparan anti-spam)
+const registeredCache = new Map();
+const REGISTERED_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 horas
+
+// Cola global de envio para evitar rafagas simultaneas desde distintos servicios
+let sendQueue = Promise.resolve();
+let lastSendAt = 0;
+const MIN_GLOBAL_SEND_GAP_MS = 1200;
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const randBetween = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
 // Emitter interno de mensajes nuevos — index.js se suscribe aqui
 const messageEmitter = new EventEmitter();
@@ -107,11 +120,13 @@ async function connect() {
 
         sock = makeWASocket({
             ...(version ? { version } : {}),
+            browser           : Browsers.windows('Chrome'), // Firma de navegador de escritorio real (evita huella default 'Baileys')
             auth              : state,
             logger            : baileysLogger,
             printQRInTerminal : false,   // manejamos el QR manualmente
             markOnlineOnConnect: false,
             syncFullHistory   : false,   // no descargar historial completo
+            generateHighQualityLinkPreview: false, // evita fetches automaticos de URLs sospechosos
             connectTimeoutMs  : 30000,   // 30s timeout de conexion
             defaultQueryTimeoutMs: 15000,
         });
@@ -244,39 +259,82 @@ function normalizePhone(phone) {
 }
 
 /**
- * Envia un mensaje de texto o un payload completo de Baileys.
- * @param {string} to              - Numero/JID destino
- * @param {string|object} content  - Texto plano o payload Baileys ({ text, image, document, ... })
+ * Simula el indicador "escribiendo..." o "grabando audio..." durante `durationMs`.
  */
-async function sendMessage(to, content) {
-    if (!sock) { logger.warn('[WA] sendMessage: socket no disponible.'); return false; }
-    const jid = normalizePhone(to);
-    if (!jid) { logger.warn(`[WA] Numero invalido: ${to}`); return false; }
-
-    // Normalizar: string → { text: string }, objeto → pasar directo
-    const payload = typeof content === 'string' ? { text: content } : content;
-
+async function simulateTyping(jid, durationMs, isAudio = false) {
+    if (!sock || !isConnected || !jid || durationMs <= 0) return;
     try {
-        const result = await sock.sendMessage(jid, payload);
-        const preview = typeof content === 'string'
-            ? `"${content.substring(0, 60)}${content.length > 60 ? '...' : ''}"`
-            : `[${Object.keys(payload).join('/')}]`;
-        logger.info(`[WA] Enviado a ${jid}: ${preview}`);
-        return result;
-    } catch (e) {
-        logger.error(`[WA] Error sendMessage a ${jid}: ${e.message}`);
-        return false;
+        await sock.sendPresenceUpdate(isAudio ? 'recording' : 'composing', jid);
+        await sleep(durationMs);
+        await sock.sendPresenceUpdate('paused', jid);
+    } catch (_) {
+        await sleep(durationMs);
     }
 }
 
 /**
- * Marca un mensaje como leido (doble check azul).
+ * Envia un mensaje de texto o un payload completo de Baileys con proteccion Anti-Ban:
+ *  - Cola serializada (evita rafagas concurrentes en el mismo milisegundo)
+ *  - Simulacion automatica de estado "escribiendo..." con jitter humano
+ *
+ * @param {string} to              - Numero/JID destino
+ * @param {string|object} content  - Texto plano o payload Baileys ({ text, image, document, ... })
+ * @param {object} [opts]          - { simulateHuman?: boolean, minTypingMs?: number, maxTypingMs?: number }
+ */
+async function sendMessage(to, content, opts = {}) {
+    if (!sock) { logger.warn('[WA] sendMessage: socket no disponible.'); return false; }
+    const jid = normalizePhone(to);
+    if (!jid) { logger.warn(`[WA] Numero invalido: ${to}`); return false; }
+
+    const payload = typeof content === 'string' ? { text: content } : content;
+    const textContent = typeof content === 'string' ? content : (payload?.text || payload?.caption || '');
+    const simulateHuman = opts.simulateHuman !== false && process.env.WA_DISABLE_HUMAN_SIM !== 'true';
+
+    const task = async () => {
+        if (!sock) return false;
+
+        // 1. Espaciado minimo global entre cualquier par de mensajes salientes
+        const elapsed = Date.now() - lastSendAt;
+        if (elapsed < MIN_GLOBAL_SEND_GAP_MS) {
+            await sleep(MIN_GLOBAL_SEND_GAP_MS - elapsed + randBetween(150, 500));
+        }
+
+        // 2. Simular escritura humana ("escribiendo...") proporcional al texto + variacion aleatoria
+        if (simulateHuman) {
+            const minMs = opts.minTypingMs ?? 1400;
+            const maxMs = opts.maxTypingMs ?? 5500;
+            const baseMs = Math.min(Math.max(textContent.length * randBetween(22, 38), minMs), maxMs);
+            const typingMs = baseMs + randBetween(0, 650);
+            const isAudioPayload = Boolean(payload?.audio);
+            await simulateTyping(jid, typingMs, isAudioPayload);
+        }
+
+        try {
+            const result = await sock.sendMessage(jid, payload);
+            lastSendAt = Date.now();
+            const preview = typeof content === 'string'
+                ? `"${content.substring(0, 60)}${content.length > 60 ? '...' : ''}"`
+                : `[${Object.keys(payload).join('/')}]`;
+            logger.info(`[WA] Enviado a ${jid}: ${preview}`);
+            return result;
+        } catch (e) {
+            logger.error(`[WA] Error sendMessage a ${jid}: ${e.message}`);
+            return false;
+        }
+    };
+
+    const queued = sendQueue.then(task, task);
+    sendQueue = queued.catch(() => {});
+    return queued;
+}
+
+/**
+ * Marca un mensaje como leido (doble check azul) con una breve pausa humana.
  * @param {string|object} keyOrId - key del mensaje o su ID
  */
 async function markAsRead(keyOrId) {
     if (!sock || !keyOrId) return;
     try {
-        // Si recibimos el key completo lo usamos; si es un ID string buscamos en cache
         let key = null;
         if (typeof keyOrId === 'object' && keyOrId.remoteJid) {
             key = keyOrId;
@@ -284,7 +342,11 @@ async function markAsRead(keyOrId) {
             const cached = rawMessageCache.get(String(keyOrId));
             if (cached) key = cached.key;
         }
-        if (key) await sock.readMessages([key]);
+        if (key) {
+            // Pausa aleatoria (0.7s - 1.8s) para no marcar leido en 0 ms al recibir
+            await sleep(randBetween(700, 1800));
+            if (sock && isConnected) await sock.readMessages([key]);
+        }
     } catch (_) {}
 }
 
@@ -333,13 +395,38 @@ async function isRegisteredUser(phoneOrJid) {
     try {
         const jid = normalizePhone(phoneOrJid);
         if (!jid) return false;
+        if (jid.endsWith('@lid')) return true;
+
+        // Cache 24h para evitar barridos de sock.onWhatsApp() que Meta penaliza como scraping
+        const cached = registeredCache.get(jid);
+        if (cached && (Date.now() - cached.ts) < REGISTERED_CACHE_TTL_MS) {
+            return cached.exists;
+        }
+
         const [result] = await sock.onWhatsApp(jid);
-        return !!(result?.exists);
+        const exists = !!(result?.exists);
+        registeredCache.set(jid, { exists, ts: Date.now() });
+        if (registeredCache.size > 5000) {
+            const firstKey = registeredCache.keys().next().value;
+            registeredCache.delete(firstKey);
+        }
+        return exists;
     } catch (e) {
         logger.debug(`[WA] isRegisteredUser error para ${phoneOrJid}: ${e.message}`);
         // Si falla la verificacion, asumir que si tiene WA para no perder el mensaje
         return true;
     }
+}
+
+/**
+ * Compatibilidad con campaign_service.js (heredado de whatsapp-web.js):
+ * Verifica el numero y retorna { _serialized: jid } o null si no tiene WhatsApp.
+ */
+async function getNumberId(phone) {
+    const jid = normalizePhone(phone);
+    if (!jid) return null;
+    const exists = await isRegisteredUser(jid);
+    return exists ? { _serialized: jid } : null;
 }
 
 /**
@@ -363,5 +450,7 @@ module.exports = {
     getState,
     isReady,
     isRegisteredUser,
+    getNumberId,
+    simulateTyping,
     cacheRawMessage,
 };

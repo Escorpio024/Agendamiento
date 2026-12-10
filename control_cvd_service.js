@@ -91,7 +91,7 @@ class ControlCVDService {
             }
             await Promise.race([
                 this.client.sendMessage(waId, msg),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout sendMessage')), 10000))
+                new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout sendMessage')), 25000))
             ]);
             return true;
         } catch (e) {
@@ -626,17 +626,32 @@ class ControlCVDService {
                             }
                         });
 
+                        // Variar saludo para evitar hash de texto identico ante filtros anti-spam de WhatsApp
+                        const saludosCvd = [
+                            `Hola ${record.paciente}, 😊`,
+                            `Buen día ${record.paciente}, 👋`,
+                            `Estimado(a) ${record.paciente}, 😊`,
+                            `Hola ${record.paciente}, esperamos que te encuentres muy bien. 😊`,
+                        ];
+                        const cierresCvd = [
+                            `Si necesitas cambiar esta cita, escríbenos o comunícate con la clínica. 📞`,
+                            `En caso de requerir reprogramación, puedes responder este mensaje o comunicarte con nosotros. 📞`,
+                            `Cualquier cambio que necesites en tu horario, avísanos por este medio o llama a la institución. 📞`,
+                        ];
+                        const saludoRnd = saludosCvd[Math.floor(Math.random() * saludosCvd.length)];
+                        const cierreRnd = cierresCvd[Math.floor(Math.random() * cierresCvd.length)];
+
                         // Mensaje al paciente: cita confirmada
                         const msgConfirmacion =
                             `🏥 *ESE Hospital San Rafael de Ebéjico*\n\n` +
-                            `Hola ${record.paciente}, 😊\n\n` +
+                            `${saludoRnd}\n\n` +
                             `Ayer asististe a tu control de Riesgo Cardiovascular. ¡Gracias por cuidar tu salud!\n\n` +
                             `✅ Hemos agendado automáticamente tu *cita de control de seguimiento:*\n\n` +
                             `📅 *Fecha:* ${fechaAmigable}\n` +
                             `🕐 *Hora:* ${slot.time}\n` +
                             `👨‍⚕️ *Médico:* ${slot.doctorName}\n\n` +
                             `Te enviaremos un recordatorio 8 días antes con las instrucciones sobre tus exámenes de laboratorio. 🔬\n\n` +
-                            `Si necesitas cambiar esta cita, escríbenos o comunícate con la clínica. 📞`;
+                            `${cierreRnd}`;
 
                         await this._sendWA(waId, msgConfirmacion, record.cedula, 'Control CVD');
 
@@ -658,8 +673,8 @@ class ControlCVDService {
                         );
                     }
 
-                    // Pausa entre pacientes aleatoria (15s a 25s) para no saturar WhatsApp y evadir filtros Anti-Spam
-                    const randomDelay = Math.floor(Math.random() * (25000 - 15000 + 1)) + 15000;
+                    // Pausa entre pacientes aleatoria (35s a 65s) para no saturar WhatsApp y evadir filtros Anti-Spam
+                    const randomDelay = Math.floor(Math.random() * (65000 - 35000 + 1)) + 35000;
                     await new Promise(r => setTimeout(r, randomDelay));
 
                 } catch (patientErr) {
@@ -703,14 +718,21 @@ class ControlCVDService {
                     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
                 });
 
+                const saludosLab = [
+                    `Hola ${record.paciente},`,
+                    `Buen día ${record.paciente}, 👋`,
+                    `Estimado(a) ${record.paciente},`,
+                ];
+                const saludoLabRnd = saludosLab[Math.floor(Math.random() * saludosLab.length)];
+
                 const msgRecordatorio =
                     `🔔 *RECORDATORIO - Control Cardiovascular*\n\n` +
-                    `Hola ${record.paciente},\n\n` +
+                    `${saludoLabRnd}\n\n` +
                     `Te recordamos que en *8 días* tienes tu cita de control de Riesgo Cardiovascular:\n\n` +
                     `📅 *Fecha:* ${fechaAmigable}\n` +
                     `🕐 *Hora:* ${record.citaHora || 'Consultar en clínica'}\n\n` +
                     `⚠️ *Por favor ten listos tus exámenes de laboratorio antes de esa fecha.*\n\n` +
-                    `Si quieres reagendar o cancelar tu cita comunicate a este numero de telefono (310) 519-1482 📞`;
+                    `Si quieres reagendar o cancelar tu cita comunícate al número (310) 519-1482 📞`;
 
                 await this._sendWA(waId, msgRecordatorio, record.cedula, 'Control CVD');
 
@@ -721,8 +743,8 @@ class ControlCVDService {
 
                 logger.info(`[Control CVD] Recordatorio enviado a ${record.cedula} para control el ${record.fechaControl}`);
 
-                // Pausa entre recordatorios aleatoria (15s a 25s) para evitar spam
-                const randomDelay = Math.floor(Math.random() * (25000 - 15000 + 1)) + 15000;
+                // Pausa entre recordatorios aleatoria (35s a 65s) para evitar spam
+                const randomDelay = Math.floor(Math.random() * (65000 - 35000 + 1)) + 35000;
                 await new Promise(r => setTimeout(r, randomDelay));
             }
         } catch (e) {

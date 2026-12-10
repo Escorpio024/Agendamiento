@@ -245,7 +245,12 @@ class CampaignService {
                         return;
                     }
 
-                    await this.client.sendMessage(finalId, campaign.messageBody);
+                    // Variacion sutil (saludo contextual) para evitar que todos los mensajes tengan el mismo hash exacto
+                    const prefijos = ['👋 ', '🏥 ', '✨ ', '📢 '];
+                    const sufijos  = ['', '\n\n_ESE Hospital San Rafael de Ebéjico_', '\n\n_Gracias por confiar en nosotros._'];
+                    const bodyVariado = `${prefijos[i % prefijos.length]}${campaign.messageBody.trim()}${sufijos[Math.floor(Math.random() * sufijos.length)]}`;
+
+                    await this.client.sendMessage(finalId, bodyVariado);
                     await botPrisma.campaignLog.create({
                         data: {
                             campaignId: campaign.id,
