@@ -10,7 +10,9 @@ process.on('uncaughtException', (error) => {
 });
 const audioService = require('./audio_service');
 
-const waClient = require('./wa_client');
+// Selector de proveedor WhatsApp: WA_PROVIDER=meta usa Meta Cloud API oficial; por defecto usa Baileys
+const USE_META_API = (process.env.WA_PROVIDER || '').toLowerCase() === 'meta';
+const waClient = USE_META_API ? require('./meta_wa_client') : require('./wa_client');
 const metaClient = waClient; // alias de compatibilidad — mismo API
 const prisma = require('./db');
 const botPrisma = require('./dbBot');
@@ -2266,8 +2268,14 @@ async function processIncomingMessage({ from, msgId, text: rawText, type, mediaI
 
 // ─── INICIO ────────────────────────────────────────────────────────────────────
 (async () => {
-    console.log('🚀 Iniciando Aurora Bot con Baileys (sin Chrome)...');
-    console.log('📱 Escanea el QR cuando aparezca en pantalla.');
+    if (USE_META_API) {
+        console.log('🚀 Iniciando Aurora Bot con Meta WhatsApp Cloud API oficial...');
+        console.log(`📞 Phone Number ID: ${process.env.WHATSAPP_PHONE_NUMBER_ID || '(no configurado)'}`);
+        console.log('🔗 Webhook listo en: GET/POST /webhook');
+    } else {
+        console.log('🚀 Iniciando Aurora Bot con Baileys (sin Chrome)...');
+        console.log('📱 Escanea el QR cuando aparezca en pantalla.');
+    }
 
     // Arrancar servidor Express + Socket.IO
     server.start(metaClient);

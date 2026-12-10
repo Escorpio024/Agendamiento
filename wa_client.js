@@ -25,8 +25,9 @@ const qrcode     = require('qrcode-terminal');
 const EventEmitter = require('events');
 const logger     = require('./logger');
 
-// Timestamp de arranque (segundos Unix) — ignoramos mensajes anteriores
-const startupTimestamp = Math.floor(Date.now() / 1000);
+// Timestamp de corte (segundos Unix): se actualiza al momento exacto en que se abre/vincula
+// la sesion de WhatsApp para NO procesar ni responder ningun chat antiguo previo a la vinculacion.
+let activeCutoffTimestamp = Math.floor(Date.now() / 1000);
 
 // Cache de mensajes raw para descarga de media
 const rawMessageCache = new Map();
@@ -126,6 +127,7 @@ async function connect() {
             printQRInTerminal : false,   // manejamos el QR manualmente
             markOnlineOnConnect: false,
             syncFullHistory   : false,   // no descargar historial completo
+            shouldSyncHistoryMessage: () => false, // NO descargar ni buscar historial de chats antiguos al vincular
             generateHighQualityLinkPreview: false, // evita fetches automaticos de URLs sospechosos
             connectTimeoutMs  : 30000,   // 30s timeout de conexion
             defaultQueryTimeoutMs: 15000,
@@ -148,7 +150,12 @@ async function connect() {
             }
 
             if (connection === 'open') {
-                logger.info('[WA] ✅ Conectado a WhatsApp.');
+                // Si se acaba de escanear un QR (nueva vinculacion) o es la primera apertura,
+                // fijar el corte exactamente AHORA para ignorar cualquier mensaje previo al escaneo.
+                if (qrCount > 0 || activeCutoffTimestamp === 0) {
+                    activeCutoffTimestamp = Math.floor(Date.now() / 1000);
+                }
+                logger.info(`[WA] ✅ Conectado a WhatsApp. Respondiendo solo mensajes nuevos desde ${new Date(activeCutoffTimestamp * 1000).toISOString()}.`);
                 isConnected = true;
                 isReconnecting = false;
                 qrCount = 0;  // resetear contador al conectar exitosamente
@@ -204,10 +211,13 @@ async function connect() {
                 // Ignorar grupos
                 if (isJidGroup(msg.key.remoteJid)) continue;
 
-                // Ignorar mensajes anteriores al arranque del bot
-                const msgTs = Number(msg.messageTimestamp);
-                if (msgTs < startupTimestamp) {
-                    logger.debug(`[WA] Mensaje ignorado (antes del arranque): ${msgTs} < ${startupTimestamp}`);
+                // Ignorar cualquier mensaje con timestamp anterior al momento de vinculacion/arranque
+                const rawTs = msg.messageTimestamp;
+                const msgTs = typeof rawTs === 'object' && rawTs !== null && typeof rawTs.toNumber === 'function'
+                    ? rawTs.toNumber()
+                    : Number(rawTs);
+                if (!msgTs || msgTs < activeCutoffTimestamp) {
+                    logger.debug(`[WA] Mensaje antiguo ignorado (previo a vinculacion): ${msgTs} < ${activeCutoffTimestamp}`);
                     continue;
                 }
 

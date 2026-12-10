@@ -13,13 +13,19 @@
  */
 
 const https = require('https');
+const EventEmitter = require('events');
 const logger = require('./logger');
 
 const PHONE_NUMBER_ID  = process.env.WHATSAPP_PHONE_NUMBER_ID;
 const ACCESS_TOKEN     = process.env.WHATSAPP_TOKEN;
-const API_VERSION      = 'v20.0';
+const API_VERSION      = 'v25.0';
 const API_BASE_HOST    = 'graph.facebook.com';
 const API_BASE_PATH    = `/${API_VERSION}`;
+
+// Interfaz compatible con wa_client.js (para index.js, control_cvd_service.js y campaign_service.js)
+const messageEmitter = new EventEmitter();
+messageEmitter.setMaxListeners(20);
+const readyPromise = Promise.resolve();
 
 if (!PHONE_NUMBER_ID || !ACCESS_TOKEN) {
     console.error('[META WA] ⚠️  WHATSAPP_PHONE_NUMBER_ID o WHATSAPP_TOKEN no definidos en .env');
@@ -91,10 +97,19 @@ function normalizePhone(phone) {
  * @param {string} text - Texto a enviar
  * @returns {Promise<boolean>}
  */
-async function sendMessage(to, text) {
+async function sendMessage(to, content, _opts = {}) {
     const phone = normalizePhone(to);
     if (!phone) {
         logger.warn(`[META WA] Número inválido para sendMessage: ${to}`);
+        return false;
+    }
+
+    // Soportar tanto string plano como objeto { text } / { caption } (usado por server.js)
+    const text = typeof content === 'string'
+        ? content
+        : (content?.text || content?.caption || '');
+    if (!text) {
+        logger.warn(`[META WA] sendMessage ignorado: contenido sin texto para ${phone}`);
         return false;
     }
 
@@ -115,8 +130,9 @@ async function sendMessage(to, text) {
         );
 
         if (result.status === 200) {
-            logger.info(`[META WA] ✅ Enviado a ${phone}: "${text.substring(0, 60)}${text.length > 60 ? '...' : ''}"`);
-            return true;
+            const waMsgId = result.body?.messages?.[0]?.id || `meta_${Date.now()}`;
+            logger.info(`[META WA] ✅ Enviado a ${phone} (${waMsgId}): "${text.substring(0, 60)}${text.length > 60 ? '...' : ''}"`);
+            return { key: { id: waMsgId }, raw: result.body };
         } else {
             logger.warn(`[META WA] ❌ Error ${result.status} enviando a ${phone}: ${JSON.stringify(result.body)}`);
             return false;
@@ -238,14 +254,35 @@ async function downloadMedia(mediaId) {
  * Con Meta API no existe el concepto de "estado de conexión" — siempre está listo.
  */
 function getState() {
-    return Promise.resolve('CONNECTED');
+    return Promise.resolve(PHONE_NUMBER_ID && ACCESS_TOKEN ? 'CONNECTED' : 'DISCONNECTED');
 }
 
+function isReady() {
+    return Boolean(PHONE_NUMBER_ID && ACCESS_TOKEN);
+}
+
+async function isRegisteredUser(phoneOrJid) {
+    return Boolean(normalizePhone(phoneOrJid));
+}
+
+async function getNumberId(phoneOrJid) {
+    const clean = normalizePhone(phoneOrJid);
+    return clean ? { _serialized: clean } : null;
+}
+
+function cacheRawMessage() {}
+
 module.exports = {
+    messageEmitter,
+    readyPromise,
     sendMessage,
     sendTemplate,
     markAsRead,
     downloadMedia,
     normalizePhone,
-    getState
+    getState,
+    isReady,
+    isRegisteredUser,
+    getNumberId,
+    cacheRawMessage,
 };
