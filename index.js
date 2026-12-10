@@ -295,49 +295,25 @@ async function processIncomingMessage({ from, msgId, text: rawText, type, mediaI
             };
 
             // --- INICIALIZACIÓN DE SESIÓN ---
+            // SIEMPRE pedir tipo de documento y cédula al iniciar sesión para verificar identidad
+            // (Evita falsos positivos por coincidencia de número de celular o familiares usando el mismo WhatsApp)
             if (!activeSessions.has(sender)) {
-                // Buscar paciente en HABEJICO (por teléfono/documento)
-                const paciente = await findPaciente(sender);
-
-                if (paciente) {
-                    const rawName = paciente.KC0_NOM?.trim() || 'Paciente';
-                    const nombre = rawName.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
-                    // Usar el teléfono real de la BD, no el sender/LID de Meta
-                    const realPhone = paciente.KC0_RES_TEL || sender.replace(/@(c\.us|lid|s\.whatsapp\.net)/gi, '').replace(/\D/g, '');
-                    console.log(`[BOT] Sesión iniciada: nombre=${nombre}, cod=${paciente.KC0_COD}, tel=${realPhone}, zona=${paciente.zona}`);
-                    activeSessions.set(sender, {
-                        step: 'WELCOME',
-                        mode: 'NATURAL',
-                        name: nombre,
-                        cedula: paciente.KC0_COD,
-                        phone: realPhone,
-                        id: paciente.KC0_COD,
-                        zona: paciente.zona || '001',
-                        entidad: paciente.KC0_ENTIDAD || null,
-                        history: [],
-                        doctorPreferido: null,
-                        doctorIdSeleccionado: null,
-                        lastActivity: Date.now()
-                    });
-                    const welcomeMsg = await aiService.generateNaturalResponse(
-                        `El paciente ${nombre} regresa. Salúdalo cálidamente y pregunta en qué puedes ayudar.`,
-                        { nombre }, text
-                    );
-                    await reply(welcomeMsg);
-                } else {
-                    // Paciente no encontrado por teléfono → pedir cédula primero
-                    activeSessions.set(sender, { step: 'REGISTER_TIPO_DOC', mode: 'STRUCTURED', history: [], lastActivity: Date.now() });
-                    await reply(
-                        "👋 ¡Hola! Soy *Aurora* 🤖, tu asistente de citas médicas.\n\n" +
-                        "Para buscarte en el sistema, ¿cuál es tu *tipo de documento*?\n\n" +
-                        "1️⃣ *CC* — Cédula de Ciudadanía\n" +
-                        "2️⃣ *TI* — Tarjeta de Identidad (menores)\n" +
-                        "3️⃣ *CE* — Cédula de Extranjería\n" +
-                        "4️⃣ *RC* — Registro Civil\n" +
-                        "5️⃣ *PA* — Pasaporte\n" +
-                        "6️⃣ *NUIP* — Número Único de Identificación"
-                    );
-                }
+                activeSessions.set(sender, {
+                    step: 'REGISTER_TIPO_DOC',
+                    mode: 'STRUCTURED',
+                    history: [],
+                    lastActivity: Date.now()
+                });
+                await reply(
+                    "👋 ¡Hola! Soy *Aurora* 🤖, tu asistente de citas médicas.\n\n" +
+                    "Para verificar tu identidad y buscarte en el sistema, ¿cuál es tu *tipo de documento*?\n\n" +
+                    "1️⃣ *CC* — Cédula de Ciudadanía\n" +
+                    "2️⃣ *TI* — Tarjeta de Identidad (menores)\n" +
+                    "3️⃣ *CE* — Cédula de Extranjería\n" +
+                    "4️⃣ *RC* — Registro Civil\n" +
+                    "5️⃣ *PA* — Pasaporte\n" +
+                    "6️⃣ *NUIP* — Número Único de Identificación"
+                );
                 return;
             }
 
